@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Wearable Dialysis Dashboard — Prototype</title>
+
+  <!-- Tailwind CDN (for quick styling) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    body { background: #f8fafc; }
+    .card { background: white; border-radius: 12px; box-shadow: 0 6px 18px rgba(15,23,42,0.06); }
+    .small-note { font-size: 0.78rem; color: #6b7280; }
+    canvas { max-height: 220px; }
+  </style>
+</head>
+<body class="p-6">
+  <div class="max-w-7xl mx-auto">
+    <header class="mb-4">
+      <h1 class="text-2xl font-bold">Wearable Dialysis Dashboard — Prototype</h1>
+      <p class="small-note mt-1">Simulated live charts for ECG, K⁺, SpO₂, Temperature, and 3 Dialysis sensors.</p>
+    </header>
+
+    <!-- Controls -->
+    <div class="flex gap-3 mb-4">
+      <button id="btnStart" class="px-4 py-2 bg-blue-600 text-white rounded card">Start</button>
+      <button id="btnStop" class="px-4 py-2 bg-gray-200 rounded card">Stop</button>
+
+      <label class="flex items-center gap-2 px-3 py-2 card">
+        <span class="small-note">Interval (ms)</span>
+        <input id="interval" type="range" min="100" max="2000" step="100" value="300">
+        <span id="intervalLabel" class="ml-2 w-12 text-right">300</span>
+      </label>
+
+      <label class="flex items-center gap-2 px-3 py-2 card">
+        <input id="toggleECGSpikes" type="checkbox" checked>
+        <span class="small-note">ECG spikes</span>
+      </label>
+    </div>
+
+    <!-- Grid of charts -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">ECG (lead I)</h2>
+        <canvas id="ecgChart"></canvas>
+      </div>
+
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">K⁺ (mEq/L)</h2>
+        <canvas id="kChart"></canvas>
+      </div>
+
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">SpO₂ (%)</h2>
+        <canvas id="spo2Chart"></canvas>
+      </div>
+
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">Temperature (°C)</h2>
+        <canvas id="tempChart"></canvas>
+      </div>
+
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">Dialysis sensors — flows / pressures</h2>
+        <div class="grid grid-cols-1 gap-3">
+          <canvas id="d1Chart"></canvas>
+          <canvas id="d2Chart"></canvas>
+          <canvas id="d3Chart"></canvas>
+        </div>
+        <p id="alertMsg" class="mt-3 font-bold text-center"></p>
+      </div>
+
+      <div class="p-4 card">
+        <h2 class="font-semibold mb-2">Summary</h2>
+        <div class="space-y-2">
+          <div>Latest ECG value: <b id="ecgVal">—</b></div>
+          <div>Latest K⁺: <b id="kVal">—</b> mEq/L</div>
+          <div>Latest SpO₂: <b id="spo2Val">—</b> %</div>
+          <div>Latest Temp: <b id="tempVal">—</b> °C</div>
+          <div>Dialysis sensors: <b id="dVals">—</b></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* --------- Helper Functions ---------- */
+function randBetween(a,b){ return a + Math.random()*(b-a); }
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+const MAX_POINTS = 120;
+function makeLabels(n){ return Array(n).fill(''); }
+
+/* --------- Chart Setup ---------- */
+function createLine(ctx, label, yMin, yMax){
+  return new Chart(ctx, {
+    type: 'line',
+    data: { labels: makeLabels(MAX_POINTS), datasets: [{ data: [], tension:0.25, pointRadius:0 }]},
+    options: {
+      animation:false, responsive:true, maintainAspectRatio:false,
+      scales:{ x:{display:false}, y:{min:yMin, max:yMax}},
+      plugins:{ legend:{display:false}}
+    }
+  });
+}
+const ecgChart=createLine(document.getElementById('ecgChart'),'ECG',-2.5,2.5);
+const kChart=createLine(document.getElementById('kChart'),'K+',2.5,6);
+const spo2Chart=createLine(document.getElementById('spo2Chart'),'SpO2',80,100);
+const tempChart=createLine(document.getElementById('tempChart'),'Temp',33,40);
+const d1Chart=createLine(document.getElementById('d1Chart'),'Dialysis1',0,500);
+const d2Chart=createLine(document.getElementById('d2Chart'),'Dialysis2',0,500);
+const d3Chart=createLine(document.getElementById('d3Chart'),'Dialysis3',0,500);
+
+function pushPoint(chart,value){
+  chart.data.datasets[0].data.push(value);
+  if(chart.data.datasets[0].data.length>MAX_POINTS) chart.data.datasets[0].data.shift();
+  chart.update('none');
+}
+
+/* --------- Signal Generators ---------- */
+let ecgPhase=0;
+function generateECG(spikes){
+  ecgPhase+=0.6;
+  let baseline=Math.sin(ecgPhase*0.35)*0.2+Math.sin(ecgPhase*1.7)*0.08;
+  let noise=(Math.random()-0.5)*0.05;
+  let spike=0;
+  if(spikes&&Math.random()<0.04) spike=randBetween(0.8,1.8);
+  if(spike&&Math.random()<0.5) spike-=randBetween(0.25,0.6);
+  return clamp(baseline+noise+spike,-2,2);
+}
+let kVal=4.2;
+function generateK(){ kVal+= (Math.random()-0.5)*0.02; return clamp(kVal,2.8,6.2).toFixed(2);}
+let spo2Val=98;
+function generateSpO2(){ spo2Val+= (Math.random()-0.5)*0.2; return clamp(spo2Val,82,100).toFixed(1);}
+let tempVal=36.6;
+function generateTemp(){ tempVal+= (Math.random()-0.5)*0.02; return clamp(tempVal,34,39).toFixed(1);}
+let d1=250,d2=260,d3=245;
+function generateDialysis(idx){
+  if(idx===1){ d1+= (Math.random()-0.5)*6; return Math.round(clamp(d1,20,500)); }
+  if(idx===2){ d2+= (Math.random()-0.5)*6; return Math.round(clamp(d2,20,500)); }
+  if(idx===3){ d3+= (Math.random()-0.5)*6; return Math.round(clamp(d3,20,500)); }
+}
+
+/* --------- UI Elements ---------- */
+const btnStart=document.getElementById('btnStart');
+const btnStop=document.getElementById('btnStop');
+const intervalInput=document.getElementById('interval');
+const intervalLabel=document.getElementById('intervalLabel');
+const toggleECGSpikes=document.getElementById('toggleECGSpikes');
+const ecgValEl=document.getElementById('ecgVal');
+const kValEl=document.getElementById('kVal');
+const spo2El=document.getElementById('spo2Val');
+const tempEl=document.getElementById('tempVal');
+const dValsEl=document.getElementById('dVals');
+const alertMsg=document.getElementById('alertMsg');
+
+let running=false, loopHandle=null;
+
+intervalInput.addEventListener('input',()=>{
+  intervalLabel.textContent=intervalInput.value;
+  if(running){ clearInterval(loopHandle); loopHandle=setInterval(loopTick,parseInt(intervalInput.value)); }
+});
+btnStart.addEventListener('click',()=>{ if(!running){ running=true; loopHandle=setInterval(loopTick,parseInt(intervalInput.value)); }});
+btnStop.addEventListener('click',()=>{ running=false; clearInterval(loopHandle); });
+
+/* --------- Main Loop ---------- */
+function loopTick(){
+  const spikes=toggleECGSpikes.checked;
+
+  const ecgSample=generateECG(spikes); pushPoint(ecgChart,ecgSample); ecgValEl.textContent=ecgSample.toFixed(2)+" mV";
+  const kSample=generateK(); pushPoint(kChart,kSample); kValEl.textContent=kSample;
+  const spo2Sample=generateSpO2(); pushPoint(spo2Chart,spo2Sample); spo2El.textContent=spo2Sample;
+  const tempSample=generateTemp(); pushPoint(tempChart,tempSample); tempEl.textContent=tempSample;
+
+  const d1s=generateDialysis(1), d2s=generateDialysis(2), d3s=generateDialysis(3);
+  pushPoint(d1Chart,d1s); pushPoint(d2Chart,d2s); pushPoint(d3Chart,d3s);
+  dValsEl.textContent=`D1:${d1s} D2:${d2s} D3:${d3s}`;
+
+  // 🔹 Earthquake Alert Logic
+  if(d1s>0 && d2s>0 && d3s>0){
+    alertMsg.textContent="⚠️ Earthquake is happening!";
+    alertMsg.className="text-red-600 font-bold text-lg mt-3";
+  }else{
+    alertMsg.textContent="❌ Values are not happening";
+    alertMsg.className="text-gray-500 font-semibold mt-3";
+  }
+}
+
+// auto start
+btnStart.click();
+</script>
+</body>
+</html>
